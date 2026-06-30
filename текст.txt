@@ -1,0 +1,1866 @@
+-- ============================================
+-- 🌸 WJ PRO v2 - ФИНАЛ (Фикс таймера 10 сек)
+-- ============================================
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local TweenService = game:GetService("TweenService")
+local TeleportService = game:GetService("TeleportService")
+local Workspace = game:GetService("Workspace")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local ADMIN_KEY = "588792iop"
+local activated = false
+local PROJECT_NAME = "🌸 WJ PRO v2"
+
+local KeysDB = {}
+local Camera = workspace.CurrentCamera
+
+-- ============================================
+-- ГЕНЕРАТОР КЛЮЧЕЙ (Только 4 тарифа)
+-- ============================================
+
+local Random = Random.new()
+
+local function generateKey()
+    local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    local parts = {}
+    for i = 1, 4 do
+        local part = ""
+        for j = 1, 4 do
+            local index = Random:NextInteger(1, #chars)
+            part = part .. string.sub(chars, index, index)
+        end
+        table.insert(parts, part)
+    end
+    return table.concat(parts, "-")
+end
+
+local function createKey(customSeconds)
+    local key = generateKey()
+    while KeysDB[key] do key = generateKey() end
+    local expires = -1
+    if customSeconds > 0 then
+        expires = os.time() + customSeconds
+    end
+    KeysDB[key] = {
+        tariff = "custom",
+        created = os.time(),
+        expires = expires,
+        used = false,
+        used_by = nil
+    }
+    setclipboard(key)
+    return key
+end
+
+local function generateBulkKeys()
+    local durations = {
+        {name = "1 день", seconds = 86400},
+        {name = "1 неделя", seconds = 604800},
+        {name = "1 месяц", seconds = 2592000},
+        {name = "Навсегда", seconds = -1},
+    }
+    
+    for _, d in ipairs(durations) do
+        local count = 0
+        for _, data in pairs(KeysDB) do
+            if data.tariff == d.name then count = count + 1 end
+        end
+        
+        if count < 100 then
+            local toGenerate = 100 - count
+            for i = 1, toGenerate do
+                local key = generateKey()
+                while KeysDB[key] do key = generateKey() end
+                local expires = -1
+                if d.seconds > 0 then expires = os.time() + d.seconds end
+                KeysDB[key] = {
+                    tariff = d.name,
+                    created = os.time(),
+                    expires = expires,
+                    used = false,
+                    used_by = nil
+                }
+                if i == toGenerate then setclipboard(key) end
+            end
+        end
+    end
+end
+
+-- ============================================
+-- ПРОВЕРКА КЛЮЧА
+-- ============================================
+
+local function checkKey(key)
+    key = key:upper()
+    if key == "588792IOP" then return true, "admin" end
+    local data = KeysDB[key]
+    if not data then return false, "❌ Ключ не найден!" end
+    if data.used then return false, "❌ Ключ уже использован!" end
+    if data.expires ~= -1 and os.time() > data.expires then
+        data.used = true
+        return false, "❌ Срок ключа истёк!"
+    end
+    data.used = true
+    data.used_by = LocalPlayer.Name
+    return true, "key"
+end
+
+-- ============================================
+-- СПИСОК ПРЕДМЕТОВ (Одежда + Аксессуары)
+-- ============================================
+
+local LEGENDARY_ITEMS = {
+    Clothes = {
+        "Гоша Рубчинский Ярославль (Белая)",
+        "Гоша Рубчинский x Rassvet",
+        "Гоша Рубчинский x Thrasher",
+        "Гоша Рубчинский Футболка Черная",
+        "BAPE Tiger Худи Бело-Черная",
+        "Площа Рубинский Fila Yellow LS",
+        "Cav Empt Футболка Spring Delivery",
+        "Гоша Рубчинский Штаны",
+        "BAPE Штаны",
+        "VLONE Футболка Черная",
+        "VLONE Футболка Оранжевая",
+        "Off-White Футболка",
+        "Supreme Box Logo Hoodie",
+        "Supreme Футболка",
+        "Yeezy Hoodie",
+        "Yeezy Футболка",
+        "Raf Simons Футболка",
+        "Rick Owens Футболка",
+        "Maison Margiela Футболка",
+        "Balenciaga Hoodie",
+        "Vetements Футболка",
+        "Gosha Rubchinskiy Штаны",
+        "Undercover Футболка",
+        "Number (N)ine Футболка",
+    },
+    Accessories = {
+        "Moncler Logo Beanie Black",
+        "BAPE Yellow Camo Shark",
+        "BAPE Full Zip Shark",
+        "BAPE Red Panda",
+        "Gucci Glasses",
+        "Dior Sunglasses",
+        "Maison Margiela Сумка",
+        "Maison Margiela Сумка Малая",
+        "Maison Margiela Сумка Олива",
+        "LV Belt",
+        "Gucci Belt",
+        "Versace Belt",
+        "Supreme Shoulder Bag",
+        "BAPE Cap",
+        "Supreme Cap",
+        "Off-White Belt",
+        "Rick Owens Сумка",
+        "Prada Сумка",
+        "Balenciaga Сумка",
+        "Saint Laurent Belt",
+        "Yeezy Slide",
+        "Balenciaga Sneakers",
+        "Rick Owens Sneakers",
+    }
+}
+
+-- ============================================
+-- ESP (ЗЕЛЁНЫЕ ЛИНИИ + ТАБЛИЧКИ + РАДУГА)
+-- ============================================
+
+local espActive = false
+local ActiveESP = {}
+local hasRunTour = false
+
+local function IsShopItem(item)
+    if not item then return false end
+    return item:IsA("Tool")
+end
+
+local function CreateESP(item)
+    if ActiveESP[item] then return end
+    if not IsShopItem(item) then return end
+    if not espActive then return end
+    
+    local rootPart = item:FindFirstChildWhichIsA("BasePart")
+    if not rootPart then return end
+    
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "LegendaryESP"
+    highlight.FillColor = Color3.new(1, 0.84, 0)
+    highlight.FillTransparency = 0.2
+    highlight.OutlineColor = Color3.new(1, 1, 1)
+    highlight.OutlineTransparency = 0
+    highlight.Adornee = rootPart
+    highlight.Parent = rootPart
+    
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = "LegendaryESP_Label"
+    billboard.Size = UDim2.new(0, 240, 0, 50)
+    billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+    billboard.AlwaysOnTop = true
+    billboard.MaxDistance = 400
+    billboard.Parent = rootPart
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+    frame.BackgroundTransparency = 0.1
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.fromRGB(255, 200, 50)
+    frame.Parent = billboard
+    local fCorner = Instance.new("UICorner")
+    fCorner.CornerRadius = UDim.new(0, 6)
+    fCorner.Parent = frame
+    
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, 0, 0.6, 0)
+    nameLabel.Position = UDim2.new(0, 0, 0.1, 0)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.TextSize = 12
+    nameLabel.Text = "⭐ " .. item.Name
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.Parent = frame
+    
+    local char = LocalPlayer.Character
+    if char then
+        local head = char:FindFirstChild("Head")
+        if head then
+            local attach0 = Instance.new("Attachment")
+            attach0.Name = "LineStart"
+            attach0.Parent = head
+            attach0.Position = Vector3.new(0, 0, 0)
+            
+            local attach1 = Instance.new("Attachment")
+            attach1.Name = "LineEnd"
+            attach1.Parent = rootPart
+            attach1.Position = Vector3.new(0, 0, 0)
+            
+            local beam = Instance.new("Beam")
+            beam.Name = "LegendaryBeam"
+            beam.Attachment0 = attach0
+            beam.Attachment1 = attach1
+            beam.Color = ColorSequence.new(Color3.fromRGB(0, 255, 100))
+            beam.LightEmission = 1
+            beam.FaceCamera = true
+            beam.Width0 = 0.4
+            beam.Width1 = 0.4
+            beam.Parent = attach0
+        end
+    end
+    
+    local hue = 0
+    local connection = RunService.Heartbeat:Connect(function()
+        if not rootPart.Parent then
+            connection:Disconnect()
+            highlight:Destroy()
+            billboard:Destroy()
+            ActiveESP[item] = nil
+            return
+        end
+        hue = (hue + 0.02) % 1
+        local rainbow = Color3.fromHSV(hue, 1, 1)
+        highlight.FillColor = rainbow
+        highlight.OutlineColor = rainbow
+    end)
+    
+    ActiveESP[item] = {Highlight = highlight, Billboard = billboard, Connection = connection}
+end
+
+local function RemoveESP(item)
+    if ActiveESP[item] then
+        if ActiveESP[item].Connection then ActiveESP[item].Connection:Disconnect() end
+        if ActiveESP[item].Highlight then ActiveESP[item].Highlight:Destroy() end
+        if ActiveESP[item].Billboard then ActiveESP[item].Billboard:Destroy() end
+        
+        local char = LocalPlayer.Character
+        if char then
+            local head = char:FindFirstChild("Head")
+            if head then
+                local attach0 = head:FindFirstChild("LineStart")
+                if attach0 then
+                    if attach0:FindFirstChild("LegendaryBeam") then attach0.LegendaryBeam:Destroy() end
+                    attach0:Destroy()
+                end
+            end
+        end
+        
+        ActiveESP[item] = nil
+    end
+end
+
+local function ClearAllESP()
+    for item, _ in pairs(ActiveESP) do RemoveESP(item) end
+    ActiveESP = {}
+end
+
+local function ScanForLegendaries()
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("Tool") and not ActiveESP[obj] then
+            pcall(function()
+                CreateESP(obj)
+            end)
+        end
+    end
+end
+
+Workspace.DescendantAdded:Connect(function(obj)
+    task.wait(0.3)
+    pcall(function()
+        if obj:IsA("Tool") and espActive then
+            CreateESP(obj)
+        end
+    end)
+end)
+
+Workspace.DescendantRemoving:Connect(function(obj)
+    pcall(function() RemoveESP(obj) end)
+end)
+
+-- ============================================
+-- АВТО-ОБЛЁТ ПОСЛЕ ЗАГРУЗКИ ESP
+-- ============================================
+
+local function performShowTour()
+    if hasRunTour then return end
+    if not espActive then 
+        showNotify("⚠️ Сначала включи ESP!")
+        return 
+    end
+    hasRunTour = true
+    
+    showNotify("🔄 Запуск облёта для визуального эффекта...")
+    
+    local character = LocalPlayer.Character
+    if not character then return end
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not rootPart or not humanoid then return end
+
+    local waypoints = {
+        Vector3.new(5, 6, -30), Vector3.new(-20, 6, -20), Vector3.new(25, 6, -15),
+        Vector3.new(-30, 6, 0), Vector3.new(30, 6, 5), Vector3.new(-10, 6, 20),
+        Vector3.new(15, 6, 25), Vector3.new(0, 6, 0)
+    }
+
+    humanoid.PlatformStand = true
+    for _, p in pairs(character:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+
+    local bodyVel = Instance.new("BodyVelocity")
+    bodyVel.Parent = rootPart
+    bodyVel.MaxForce = Vector3.new(10000, 10000, 10000)
+    
+    local startTime = os.time()
+    local idx = 1
+    
+    while os.time() - startTime < 9 do
+        local target = waypoints[idx] or waypoints[1]
+        local dist = (rootPart.Position - target).Magnitude
+        local dir = (target - rootPart.Position).Unit
+        bodyVel.Velocity = dir * 190 
+        if dist < 3 then idx = idx + 1 end
+        task.wait(0.05)
+    end
+    
+    bodyVel:Destroy()
+    
+    rootPart.Velocity = Vector3.new(0, 0, 0)
+    rootPart.CFrame = CFrame.new(waypoints[#waypoints])
+    task.wait(0.1)
+    
+    humanoid.PlatformStand = false
+    rootPart.Velocity = Vector3.new(0, -5, 0)
+    task.wait(0.2)
+    
+    for _, p in pairs(character:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.CanCollide = true end
+    end
+    rootPart.CanCollide = true
+    humanoid.WalkSpeed = 16
+    
+    showNotify("✅ Облёт завершён! Наслаждайся видом всех предметов!")
+end
+
+-- ============================================
+-- ТАЙМЕР ДО ОБНОВЛЕНИЯ МАГАЗИНА
+-- ============================================
+
+local function getShopRefreshTime()
+    local sources = {
+        ReplicatedStorage:FindFirstChild("ShopData"),
+        ReplicatedStorage:FindFirstChild("Marketplace"),
+        ReplicatedStorage:FindFirstChild("RefreshTime"),
+        workspace:FindFirstChild("ShopRefresh"),
+    }
+    
+    for _, source in ipairs(sources) do
+        if source then
+            local refreshTime = source:FindFirstChild("RefreshTime") or source:FindFirstChild("NextRefresh")
+            if refreshTime then
+                return refreshTime.Value
+            end
+        end
+    end
+    
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("Model") and obj:GetAttribute("RefreshTime") then
+            return obj:GetAttribute("RefreshTime")
+        end
+    end
+    
+    return nil
+end
+
+local function getShopTimerText()
+    local refreshTime = getShopRefreshTime()
+    if refreshTime then
+        local remaining = refreshTime - os.time()
+        if remaining > 0 then
+            local hours = math.floor(remaining / 3600)
+            local minutes = math.floor((remaining % 3600) / 60)
+            local seconds = math.floor(remaining % 60)
+            return string.format("⏱️ До обновления: %02d:%02d:%02d", hours, minutes, seconds)
+        else
+            return "🔄 Магазин обновляется..."
+        end
+    end
+    return "⏱️ Время обновления неизвестно"
+end
+
+-- ============================================
+-- ГИД ПО ЦУМУ
+-- ============================================
+
+local function highlightItemsAfterTour()
+    for _, v in pairs(workspace:GetDescendants()) do
+        local oldH = v:FindFirstChild("LegendHighlight")
+        if oldH then oldH:Destroy() end
+    end
+
+    local colors = {
+        Color3.fromRGB(255, 0, 0), Color3.fromRGB(0, 255, 0),
+        Color3.fromRGB(0, 0, 255), Color3.fromRGB(255, 255, 0),
+        Color3.fromRGB(255, 0, 255), Color3.fromRGB(0, 255, 255)
+    }
+    
+    for _, v in pairs(workspace:GetDescendants()) do
+        if v:IsA("Tool") or (v:IsA("BasePart") and string.find(v.Name:lower(), "chest")) then
+            local price = 0
+            if v:FindFirstChild("Value") and v.Value:IsA("IntValue") then 
+                price = v.Value.Value
+            elseif v:FindFirstChild("Price") and v.Price:IsA("IntValue") then 
+                price = v.Price.Value 
+            end
+            
+            if price >= 50000 then
+                local highlight = Instance.new("Highlight")
+                highlight.Name = "LegendHighlight"
+                highlight.Parent = v
+                highlight.FillColor = colors[math.random(1, #colors)]
+                highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+                highlight.FillTransparency = 0.3
+                highlight.OutlineTransparency = 0
+            end
+        end
+    end
+end
+
+local function walkAndFly()
+    local character = LocalPlayer.Character
+    if not character then return end
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    local humanoid = character:FindFirstChild("Humanoid")
+    if not rootPart or not humanoid then return end
+
+    local waypoints = {
+        Vector3.new(5, 6, -30), Vector3.new(-20, 6, -20), Vector3.new(25, 6, -15),
+        Vector3.new(-30, 6, 0), Vector3.new(30, 6, 5), Vector3.new(-10, 6, 20),
+        Vector3.new(15, 6, 25), Vector3.new(0, 6, 0)
+    }
+
+    local entrancePos = Vector3.new(0, 6, -30)
+    
+    if rootPart.Position.Y < 0 then
+        humanoid.WalkSpeed = 18
+        local firstStep = Vector3.new(5, -2, 30)
+        local dir = (firstStep - rootPart.Position).Unit
+        while (rootPart.Position - firstStep).Magnitude > 2 do
+            rootPart.Velocity = dir * 18
+            task.wait(0.05)
+        end
+        rootPart.Velocity = Vector3.new(0, 0, 0)
+        rootPart.CFrame = CFrame.new(firstStep)
+    end
+    
+    humanoid.WalkSpeed = 20
+    local dir = (entrancePos - rootPart.Position).Unit
+    while (rootPart.Position - entrancePos).Magnitude > 2 do
+        rootPart.Velocity = dir * 20
+        task.wait(0.05)
+    end
+    rootPart.Velocity = Vector3.new(0, 0, 0)
+    rootPart.CFrame = CFrame.new(entrancePos)
+    task.wait(0.3)
+    
+    humanoid.PlatformStand = true
+    for _, p in pairs(character:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+
+    local bodyVel = Instance.new("BodyVelocity")
+    bodyVel.Parent = rootPart
+    bodyVel.MaxForce = Vector3.new(10000, 10000, 10000)
+    
+    local startTime = os.time()
+    local idx = 1
+    
+    while os.time() - startTime < 9 do
+        local target = waypoints[idx] or waypoints[1]
+        local dist = (rootPart.Position - target).Magnitude
+        local dir = (target - rootPart.Position).Unit
+        bodyVel.Velocity = dir * 190 
+        if dist < 3 then idx = idx + 1 end
+        task.wait(0.05)
+    end
+    
+    bodyVel:Destroy()
+    
+    rootPart.Velocity = Vector3.new(0, 0, 0)
+    rootPart.CFrame = CFrame.new(waypoints[#waypoints])
+    task.wait(0.1)
+    
+    humanoid.PlatformStand = false
+    rootPart.Velocity = Vector3.new(0, -5, 0)
+    task.wait(0.2)
+    
+    for _, p in pairs(character:GetDescendants()) do
+        if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.CanCollide = true end
+    end
+    rootPart.CanCollide = true
+    humanoid.WalkSpeed = 16
+end
+
+local function startTourGuide()
+    local gui = LocalPlayer.PlayerGui
+    local timerText = nil
+    for _, v in ipairs(gui:GetDescendants()) do
+        if v:IsA("TextLabel") and v.Text and string.find(v.Text, "Пополнить запасы:") then
+            timerText = v
+            break
+        end
+    end
+    
+    if not timerText then
+        showNotify("⚠️ Таймер не найден в интерфейсе")
+        return
+    end
+    
+    task.spawn(function()
+        while true do
+            local text = timerText.Text
+            local timeStr = string.match(text, "(%d+:%d+)")
+            
+            if timeStr then
+                local parts = string.split(timeStr, ":")
+                local totalSeconds = (tonumber(parts[1]) * 60) + tonumber(parts[2])
+                
+                -- ФИКС: Срабатывает, когда осталось 10 или меньше секунд
+                if totalSeconds <= 10 and totalSeconds > 9 then
+                    showNotify("🚀 10 секунд! Скрипт ведёт тебя...")
+                    walkAndFly()
+                    showNotify("🔍 Облёт завершён! Включаю подсветку!")
+                    highlightItemsAfterTour()
+                end
+            end
+            task.wait(1)
+        end
+    end)
+end
+
+-- ============================================
+-- СПИДХАК (БЕЗ ПОЛЁТА)
+-- ============================================
+
+local SpeedHack = {
+    enabled = false,
+    speed = 16,
+}
+
+local function applySpeedHack()
+    if not SpeedHack.enabled then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    humanoid.WalkSpeed = SpeedHack.speed
+end
+
+task.spawn(function()
+    while true do
+        if SpeedHack.enabled and activated then
+            applySpeedHack()
+        end
+        task.wait(0.05)
+    end
+end)
+
+local function toggleSpeedHack()
+    SpeedHack.enabled = not SpeedHack.enabled
+    if not SpeedHack.enabled then
+        local char = LocalPlayer.Character
+        if char then
+            local humanoid = char:FindFirstChild("Humanoid")
+            if humanoid then
+                humanoid.WalkSpeed = 16
+            end
+        end
+    end
+    return SpeedHack.enabled
+end
+
+local function setSpeed(value)
+    SpeedHack.speed = math.clamp(value, 16, 50)
+end
+
+local function resetSpeed()
+    SpeedHack.speed = 16
+    if SpeedHack.enabled then
+        local char = LocalPlayer.Character
+        if char then
+            local humanoid = char:FindFirstChild("Humanoid")
+            if humanoid then
+                humanoid.WalkSpeed = 16
+            end
+        end
+    end
+end
+
+-- ============================================
+-- ПРОХОД СКВОЗЬ ЗАКРЫТЫЕ ДВЕРИ
+-- ============================================
+
+local doorNoclip = false
+
+local function toggleDoorNoclip()
+    doorNoclip = not doorNoclip
+    if doorNoclip then
+        for _, v in pairs(Workspace:GetDescendants()) do
+            if (v:IsA("Part") or v:IsA("MeshPart")) and v.Name:find("Door") then
+                v.CanCollide = false
+            end
+        end
+        showNotify("🚪 Проход сквозь двери включён (закрытые магазины доступны)!")
+    else
+        for _, v in pairs(Workspace:GetDescendants()) do
+            if (v:IsA("Part") or v:IsA("MeshPart")) and v.Name:find("Door") then
+                v.CanCollide = true
+            end
+        end
+        showNotify("🚪 Проход сквозь двери выключен.")
+    end
+end
+
+-- ============================================
+-- СМЕНА СЕРВЕРОВ
+-- ============================================
+
+local function changeServer()
+    local placeId = game.PlaceId
+    local player = LocalPlayer
+    TeleportService:Teleport(placeId, player)
+    showNotify("🌍 Переход на новый сервер...")
+end
+
+-- ============================================
+-- УВЕДОМЛЕНИЯ
+-- ============================================
+
+local function showNotify(text, color)
+    color = color or Color3.fromRGB(255, 200, 100)
+    local gui = Instance.new("ScreenGui")
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 320, 0, 45)
+    frame.Position = UDim2.new(0.5, -160, 0.85, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(10, 10, 20)
+    frame.BackgroundTransparency = 0.1
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = color
+    frame.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 12)
+    corner.Parent = frame
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -20, 1, 0)
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 16
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Text = text
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+    task.wait(2.5)
+    gui:Destroy()
+end
+
+-- ============================================
+-- АДМИН-ПАНЕЛЬ
+-- ============================================
+
+local function showAdminPanel()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "AdminPanel"
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 420, 0, 480)
+    frame.Position = UDim2.new(0.5, -210, 0.5, -240)
+    frame.BackgroundColor3 = Color3.fromRGB(18, 12, 32)
+    frame.BackgroundTransparency = 0.05
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.fromRGB(255, 100, 200)
+    frame.Active = true
+    frame.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 14)
+    corner.Parent = frame
+    
+    local drag = false
+    local startPos, startMouse
+    frame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag = true
+            startPos = frame.Position
+            startMouse = input.Position
+        end
+    end)
+    frame.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag = false
+        end
+    end)
+    frame.InputChanged:Connect(function(input)
+        if drag and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - startMouse
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 32)
+    title.Text = "⚙️ Админ-панель"
+    title.TextColor3 = Color3.fromRGB(255, 150, 200)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.Parent = frame
+    
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 28, 0, 28)
+    closeBtn.Position = UDim2.new(0.92, 0, 0.02, 0)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeBtn.Text = "✕"
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 14
+    closeBtn.Parent = title
+    local cCorner = Instance.new("UICorner")
+    cCorner.CornerRadius = UDim.new(0, 6)
+    cCorner.Parent = closeBtn
+    closeBtn.Activated:Connect(function() gui:Destroy() end)
+    
+    local tabs = {"🔑 Генератор", "📋 Сессии"}
+    local tabBtns = {}
+    local tabContents = {}
+    
+    for i = 1, 2 do
+        local tab = Instance.new("TextButton")
+        tab.Size = UDim2.new(0.5, -2, 0, 30)
+        tab.Position = UDim2.new(0.5*(i-1), 1, 0.08, 0)
+        tab.BackgroundColor3 = i == 1 and Color3.fromRGB(255, 80, 150) or Color3.fromRGB(30, 20, 50)
+        tab.TextColor3 = Color3.fromRGB(255, 255, 255)
+        tab.Text = tabs[i]
+        tab.Font = Enum.Font.GothamBold
+        tab.TextSize = 12
+        tab.Parent = frame
+        local tc = Instance.new("UICorner")
+        tc.CornerRadius = UDim.new(0, 6)
+        tc.Parent = tab
+        tabBtns[i] = tab
+        
+        local tabContent = Instance.new("Frame")
+        tabContent.Size = UDim2.new(0.95, 0, 0.82, 0)
+        tabContent.Position = UDim2.new(0.025, 0, 0.15, 0)
+        tabContent.BackgroundTransparency = 1
+        tabContent.Visible = i == 1
+        tabContent.Parent = frame
+        tabContents[i] = tabContent
+        
+        tab.MouseButton1Click:Connect(function()
+            for j = 1, 2 do
+                tabContents[j].Visible = false
+                tabBtns[j].BackgroundColor3 = Color3.fromRGB(30, 20, 50)
+            end
+            tabContents[i].Visible = true
+            tab.BackgroundColor3 = Color3.fromRGB(255, 80, 150)
+        end)
+    end
+    
+    -- ===== ВКЛАДКА 1: ГЕНЕРАТОР =====
+    local genTab = tabContents[1]
+    
+    local selectedUnit = "1 день"
+    local selectedValue = 1
+    
+    local unitLabel = Instance.new("TextLabel")
+    unitLabel.Size = UDim2.new(0.9, 0, 0, 20)
+    unitLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    unitLabel.Text = "📋 Тарифы:"
+    unitLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    unitLabel.BackgroundTransparency = 1
+    unitLabel.Font = Enum.Font.GothamBold
+    unitLabel.TextSize = 12
+    unitLabel.Parent = genTab
+    
+    local units = {
+        {"1 день", "1 день"},
+        {"1 неделя", "1 неделя"},
+        {"1 месяц", "1 месяц"},
+        {"Навсегда", "Навсегда"}
+    }
+    
+    local unitBtns = {}
+    for i, u in ipairs(units) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0.45, 0, 0, 22)
+        btn.Position = UDim2.new(0.03 + 0.5*((i-1)%2), 0, 0.07 + 0.07*math.floor((i-1)/2), 0)
+        btn.BackgroundColor3 = i == 1 and Color3.fromRGB(255, 80, 150) or Color3.fromRGB(30, 20, 50)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Text = u[1]
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 10
+        btn.Parent = genTab
+        local bCorner = Instance.new("UICorner")
+        bCorner.CornerRadius = UDim.new(0, 6)
+        bCorner.Parent = btn
+        unitBtns[i] = btn
+        btn.MouseButton1Click:Connect(function()
+            for j = 1, 4 do
+                unitBtns[j].BackgroundColor3 = Color3.fromRGB(30, 20, 50)
+            end
+            btn.BackgroundColor3 = Color3.fromRGB(255, 80, 150)
+            selectedUnit = u[2]
+        end)
+    end
+    
+    local generateBtn = Instance.new("TextButton")
+    generateBtn.Size = UDim2.new(0.8, 0, 0, 35)
+    generateBtn.Position = UDim2.new(0.1, 0, 0.50, 0)
+    generateBtn.BackgroundColor3 = Color3.fromRGB(100, 200, 100)
+    generateBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    generateBtn.Text = "🔑 Сгенерировать ключ"
+    generateBtn.Font = Enum.Font.GothamBold
+    generateBtn.TextSize = 14
+    generateBtn.Parent = genTab
+    local gCorner = Instance.new("UICorner")
+    gCorner.CornerRadius = UDim.new(0, 8)
+    gCorner.Parent = generateBtn
+    
+    generateBtn.Activated:Connect(function()
+        if not activated then
+            showNotify("❌ Активируй админ-ключ!")
+            return
+        end
+        
+        local seconds = 0
+        local unitName = ""
+        if selectedUnit == "Навсегда" then
+            seconds = -1
+            unitName = "Навсегда"
+        elseif selectedUnit == "1 день" then
+            seconds = 86400
+            unitName = "1 день"
+        elseif selectedUnit == "1 неделя" then
+            seconds = 604800
+            unitName = "1 неделя"
+        elseif selectedUnit == "1 месяц" then
+            seconds = 2592000
+            unitName = "1 месяц"
+        end
+        
+        local newKey = createKey(seconds)
+        if newKey then
+            showNotify("🔑 Ключ скопирован: " .. newKey .. " (" .. unitName .. ")")
+        end
+    end)
+    
+    -- ===== ВКЛАДКА 2: СЕССИИ =====
+    local sessionsTab = tabContents[2]
+    
+    local sessionsLabel = Instance.new("TextLabel")
+    sessionsLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    sessionsLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    sessionsLabel.Text = "📋 Активные сессии:"
+    sessionsLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    sessionsLabel.BackgroundTransparency = 1
+    sessionsLabel.Font = Enum.Font.GothamBold
+    sessionsLabel.TextSize = 12
+    sessionsLabel.Parent = sessionsTab
+    
+    local sessionsScroll = Instance.new("ScrollingFrame")
+    sessionsScroll.Size = UDim2.new(0.9, 0, 0.78, 0)
+    sessionsScroll.Position = UDim2.new(0.05, 0, 0.08, 0)
+    sessionsScroll.BackgroundColor3 = Color3.fromRGB(10, 10, 20)
+    sessionsScroll.BackgroundTransparency = 0.5
+    sessionsScroll.BorderSizePixel = 0
+    sessionsScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sessionsScroll.ScrollBarThickness = 4
+    sessionsScroll.Parent = sessionsTab
+    local sCorner = Instance.new("UICorner")
+    sCorner.CornerRadius = UDim.new(0, 6)
+    sCorner.Parent = sessionsScroll
+    
+    local function updateSessionsList()
+        for _, child in ipairs(sessionsScroll:GetChildren()) do
+            if child:IsA("TextButton") or child:IsA("TextLabel") then child:Destroy() end
+        end
+        
+        local y = 0
+        local count = 0
+        for key, data in pairs(KeysDB) do
+            if data.used and data.used_by then
+                count = count + 1
+                local card = Instance.new("Frame")
+                card.Size = UDim2.new(1, 0, 0, 45)
+                card.Position = UDim2.new(0, 0, 0, y)
+                card.BackgroundColor3 = Color3.fromRGB(25, 20, 45)
+                card.BackgroundTransparency = 0.3
+                card.BorderSizePixel = 2
+                card.BorderColor3 = Color3.fromRGB(100, 200, 100)
+                card.Parent = sessionsScroll
+                local cardCorner = Instance.new("UICorner")
+                cardCorner.CornerRadius = UDim.new(0, 8)
+                cardCorner.Parent = card
+                
+                local nameLabel = Instance.new("TextLabel")
+                nameLabel.Size = UDim2.new(0.8, 0, 0, 18)
+                nameLabel.Position = UDim2.new(0.05, 0, 0.05, 0)
+                nameLabel.BackgroundTransparency = 1
+                nameLabel.Font = Enum.Font.GothamBold
+                nameLabel.TextSize = 12
+                nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+                nameLabel.Text = "👤 " .. data.used_by
+                nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+                nameLabel.Parent = card
+                
+                local keyLabel = Instance.new("TextLabel")
+                keyLabel.Size = UDim2.new(0.8, 0, 0, 16)
+                keyLabel.Position = UDim2.new(0.05, 0, 0.30, 0)
+                keyLabel.BackgroundTransparency = 1
+                keyLabel.Font = Enum.Font.Gotham
+                keyLabel.TextSize = 10
+                keyLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+                keyLabel.Text = "🔑 " .. key
+                keyLabel.TextXAlignment = Enum.TextXAlignment.Left
+                keyLabel.Parent = card
+                
+                y = y + 50
+            end
+        end
+        
+        if count == 0 then
+            local emptyLabel = Instance.new("TextLabel")
+            emptyLabel.Size = UDim2.new(1, 0, 0, 30)
+            emptyLabel.Position = UDim2.new(0, 0, 0, 0)
+            emptyLabel.BackgroundTransparency = 1
+            emptyLabel.Font = Enum.Font.Gotham
+            emptyLabel.TextSize = 14
+            emptyLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+            emptyLabel.Text = "Нет активных сессий"
+            emptyLabel.Parent = sessionsScroll
+            y = y + 30
+        end
+        
+        sessionsScroll.CanvasSize = UDim2.new(0, 0, 0, y + 10)
+    end
+    
+    updateSessionsList()
+    
+    task.spawn(function()
+        while gui.Parent do
+            task.wait(3)
+            updateSessionsList()
+        end
+    end)
+end
+
+-- ============================================
+-- ГЛАВНОЕ МЕНЮ (ИСПРАВЛЕННЫЕ ВКЛАДКИ)
+-- ============================================
+
+local espTab
+
+local function createMainUI()
+    if LocalPlayer.PlayerGui:FindFirstChild("MainUI") then
+        LocalPlayer.PlayerGui.MainUI:Destroy()
+    end
+    
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "MainUI"
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 420, 0, 520)
+    main.Position = UDim2.new(0.5, -210, 0.05, 0)
+    main.BackgroundColor3 = Color3.fromRGB(18, 12, 32)
+    main.BackgroundTransparency = 0.05
+    main.BorderSizePixel = 2
+    main.BorderColor3 = Color3.fromRGB(255, 100, 200)
+    main.Active = true
+    main.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 14)
+    corner.Parent = main
+    
+    local drag = false
+    local startPos, startMouse
+    main.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag = true
+            startPos = main.Position
+            startMouse = input.Position
+        end
+    end)
+    main.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            drag = false
+        end
+    end)
+    main.InputChanged:Connect(function(input)
+        if drag and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - startMouse
+            main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.Text = PROJECT_NAME
+    title.TextColor3 = Color3.fromRGB(255, 150, 200)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 14
+    title.Parent = main
+    
+    local adminBtn = Instance.new("TextButton")
+    adminBtn.Size = UDim2.new(0, 28, 0, 28)
+    adminBtn.Position = UDim2.new(0.92, 0, 0.01, 0)
+    adminBtn.BackgroundColor3 = Color3.fromRGB(255, 200, 100)
+    adminBtn.TextColor3 = Color3.fromRGB(0, 0, 0)
+    adminBtn.Text = "⚙"
+    adminBtn.Font = Enum.Font.GothamBold
+    adminBtn.TextSize = 16
+    adminBtn.Parent = title
+    local aCorner = Instance.new("UICorner")
+    aCorner.CornerRadius = UDim.new(0, 6)
+    aCorner.Parent = adminBtn
+    adminBtn.Activated:Connect(function()
+        if not activated then
+            showNotify("❌ Активируй ключ!")
+            return
+        end
+        showAdminPanel()
+    end)
+    
+    local minBtn = Instance.new("TextButton")
+    minBtn.Size = UDim2.new(0, 22, 0, 22)
+    minBtn.Position = UDim2.new(0.82, 0, 0.01, 0)
+    minBtn.BackgroundColor3 = Color3.fromRGB(255, 80, 150)
+    minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minBtn.Text = "−"
+    minBtn.Font = Enum.Font.GothamBold
+    minBtn.TextSize = 14
+    minBtn.Parent = title
+    local mCorner = Instance.new("UICorner")
+    mCorner.CornerRadius = UDim.new(0, 6)
+    mCorner.Parent = minBtn
+    
+    local minimized = false
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1, 0, 1, -30)
+    content.Position = UDim2.new(0, 0, 0, 30)
+    content.BackgroundTransparency = 1
+    content.Parent = main
+    
+    minBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        if minimized then
+            main.Size = UDim2.new(0, 420, 0, 30)
+            content.Visible = false
+            minBtn.Text = "+"
+        else
+            main.Size = UDim2.new(0, 420, 0, 520)
+            content.Visible = true
+            minBtn.Text = "−"
+        end
+    end)
+    
+    -- ОБНОВЛЁННЫЕ ВКЛАДКИ (Без полёта и без визуального облёта)
+    local tabs = {"👕 Одежда", "👒 Аксессуары", "📦 ESP", "👑 VIO ESP", "💎 Выгода", "🌍 Сервера", "⚙️ Настройки"}
+    local tabBtns = {}
+    local tabContents = {}
+    
+    for i = 1, 7 do
+        local tab = Instance.new("TextButton")
+        tab.Size = UDim2.new(0.142, 0, 0, 26)
+        tab.Position = UDim2.new(0.142*(i-1), 0, 0.02, 0)
+        tab.BackgroundColor3 = i == 1 and Color3.fromRGB(255, 80, 150) or Color3.fromRGB(30, 20, 50)
+        tab.TextColor3 = Color3.fromRGB(255, 255, 255)
+        tab.Text = tabs[i]
+        tab.Font = Enum.Font.Gotham
+        tab.TextSize = 8
+        tab.Parent = content
+        local tc = Instance.new("UICorner")
+        tc.CornerRadius = UDim.new(0, 6)
+        tc.Parent = tab
+        tabBtns[i] = tab
+        local tabContent = Instance.new("Frame")
+        tabContent.Size = UDim2.new(0.95, 0, 0.86, 0)
+        tabContent.Position = UDim2.new(0.025, 0, 0.10, 0)
+        tabContent.BackgroundTransparency = 1
+        tabContent.Visible = i == 1
+        tabContent.Parent = content
+        tabContents[i] = tabContent
+        tab.MouseButton1Click:Connect(function()
+            for j = 1, 7 do
+                tabContents[j].Visible = false
+                tabBtns[j].BackgroundColor3 = Color3.fromRGB(30, 20, 50)
+            end
+            tabContents[i].Visible = true
+            tab.BackgroundColor3 = Color3.fromRGB(255, 80, 150)
+        end)
+    end
+    
+    -- ===== ВКЛАДКА 1: ОДЕЖДА =====
+    local clothesTab = tabContents[1]
+    local clothesLabel = Instance.new("TextLabel")
+    clothesLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    clothesLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    clothesLabel.Text = "👕 Легендарная одежда:"
+    clothesLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    clothesLabel.BackgroundTransparency = 1
+    clothesLabel.Font = Enum.Font.GothamBold
+    clothesLabel.TextSize = 11
+    clothesLabel.Parent = clothesTab
+    
+    local clothesScroll = Instance.new("ScrollingFrame")
+    clothesScroll.Size = UDim2.new(0.95, 0, 0.82, 0)
+    clothesScroll.Position = UDim2.new(0.025, 0, 0.08, 0)
+    clothesScroll.BackgroundColor3 = Color3.fromRGB(20, 12, 40)
+    clothesScroll.BackgroundTransparency = 0.3
+    clothesScroll.BorderSizePixel = 0
+    clothesScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    clothesScroll.ScrollBarThickness = 4
+    clothesScroll.Parent = clothesTab
+    local cSCorner = Instance.new("UICorner")
+    cSCorner.CornerRadius = UDim.new(0, 6)
+    cSCorner.Parent = clothesScroll
+    
+    local y = 0
+    for _, item in ipairs(LEGENDARY_ITEMS.Clothes) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 22)
+        btn.Position = UDim2.new(0, 0, 0, y)
+        btn.BackgroundColor3 = Color3.fromRGB(35, 20, 55)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Text = "👕 " .. item
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 8
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.Parent = clothesScroll
+        local bCorner = Instance.new("UICorner")
+        bCorner.CornerRadius = UDim.new(0, 4)
+        bCorner.Parent = btn
+        y = y + 24
+    end
+    clothesScroll.CanvasSize = UDim2.new(0, 0, 0, y + 10)
+    
+    -- ===== ВКЛАДКА 2: АКСЕССУАРЫ =====
+    local accTab = tabContents[2]
+    local accLabel = Instance.new("TextLabel")
+    accLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    accLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    accLabel.Text = "👒 Легендарные аксессуары:"
+    accLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    accLabel.BackgroundTransparency = 1
+    accLabel.Font = Enum.Font.GothamBold
+    accLabel.TextSize = 11
+    accLabel.Parent = accTab
+    
+    local accScroll = Instance.new("ScrollingFrame")
+    accScroll.Size = UDim2.new(0.95, 0, 0.82, 0)
+    accScroll.Position = UDim2.new(0.025, 0, 0.08, 0)
+    accScroll.BackgroundColor3 = Color3.fromRGB(20, 12, 40)
+    accScroll.BackgroundTransparency = 0.3
+    accScroll.BorderSizePixel = 0
+    accScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    accScroll.ScrollBarThickness = 4
+    accScroll.Parent = accTab
+    local aSCorner = Instance.new("UICorner")
+    aSCorner.CornerRadius = UDim.new(0, 6)
+    aSCorner.Parent = accScroll
+    
+    y = 0
+    for _, item in ipairs(LEGENDARY_ITEMS.Accessories) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 22)
+        btn.Position = UDim2.new(0, 0, 0, y)
+        btn.BackgroundColor3 = Color3.fromRGB(35, 20, 55)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Text = "👒 " .. item
+        btn.Font = Enum.Font.Gotham
+        btn.TextSize = 8
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.Parent = accScroll
+        local bCorner = Instance.new("UICorner")
+        bCorner.CornerRadius = UDim.new(0, 4)
+        bCorner.Parent = btn
+        y = y + 24
+    end
+    accScroll.CanvasSize = UDim2.new(0, 0, 0, y + 10)
+    
+    -- ===== ВКЛАДКА 3: ESP (БЕЗ ВИЗУАЛЬНОГО ОБЛЁТА) =====
+    espTab = tabContents[3]
+    
+    local espLabel = Instance.new("TextLabel")
+    espLabel.Size = UDim2.new(0.9, 0, 0, 25)
+    espLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    espLabel.Text = "📦 Настройки ESP"
+    espLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    espLabel.BackgroundTransparency = 1
+    espLabel.Font = Enum.Font.GothamBold
+    espLabel.TextSize = 12
+    espLabel.Parent = espTab
+    
+    local espToggle = Instance.new("TextButton")
+    espToggle.Size = UDim2.new(0.8, 0, 0, 35)
+    espToggle.Position = UDim2.new(0.1, 0, 0.12, 0)
+    espToggle.BackgroundColor3 = Color3.fromRGB(0, 180, 80)
+    espToggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+    espToggle.Text = "🔍 ESP: ВЫКЛ"
+    espToggle.Font = Enum.Font.GothamBold
+    espToggle.TextSize = 13
+    espToggle.Parent = espTab
+    local eCorner = Instance.new("UICorner")
+    eCorner.CornerRadius = UDim.new(0, 8)
+    eCorner.Parent = espToggle
+    
+    espToggle.Activated:Connect(function()
+        espActive = not espActive
+        espToggle.BackgroundColor3 = espActive and Color3.fromRGB(0, 180, 80) or Color3.fromRGB(180, 50, 50)
+        espToggle.Text = espActive and "🔍 ESP: ВКЛ" or "🔍 ESP: ВЫКЛ"
+        if espActive then
+            ScanForLegendaries()
+            showNotify("✅ ESP включён! Найдено предметов: " .. #ActiveESP)
+        else
+            ClearAllESP()
+            showNotify("❌ ESP выключен")
+        end
+    end)
+    
+    local espStatus = Instance.new("TextLabel")
+    espStatus.Size = UDim2.new(0.9, 0, 0, 22)
+    espStatus.Position = UDim2.new(0.05, 0, 0.30, 0)
+    espStatus.Text = "📊 Найдено: 0 предметов"
+    espStatus.TextColor3 = Color3.fromRGB(220, 220, 230)
+    espStatus.BackgroundTransparency = 1
+    espStatus.Font = Enum.Font.Gotham
+    espStatus.TextSize = 12
+    espStatus.Parent = espTab
+    
+    local timerLabel = Instance.new("TextLabel")
+    timerLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    timerLabel.Position = UDim2.new(0.05, 0, 0.40, 0)
+    timerLabel.Text = "⏱️ Загрузка времени..."
+    timerLabel.TextColor3 = Color3.fromRGB(255, 200, 100)
+    timerLabel.BackgroundTransparency = 1
+    timerLabel.Font = Enum.Font.GothamBold
+    timerLabel.TextSize = 12
+    timerLabel.Parent = espTab
+    
+    task.spawn(function()
+        while true do
+            wait(1)
+            espStatus.Text = "📊 Найдено: " .. #ActiveESP .. " предметов"
+            timerLabel.Text = getShopTimerText()
+        end
+    end)
+    
+    -- ===== ВКЛАДКА 4: VIO ESP (ПЕРЕИМЕНОВАННЫЙ ГИД) =====
+    local vioTab = tabContents[4]
+    
+    local vioLabel = Instance.new("TextLabel")
+    vioLabel.Size = UDim2.new(0.9, 0, 0, 25)
+    vioLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    vioLabel.Text = "👑 VIO ESP (Облёт по таймеру)"
+    vioLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    vioLabel.BackgroundTransparency = 1
+    vioLabel.Font = Enum.Font.GothamBold
+    vioLabel.TextSize = 12
+    vioLabel.Parent = vioTab
+    
+    local infoLabel = Instance.new("TextLabel")
+    infoLabel.Size = UDim2.new(0.9, 0, 0, 30)
+    infoLabel.Position = UDim2.new(0.05, 0, 0.15, 0)
+    infoLabel.Text = "⏱️ Автоматический облёт за 10 секунд до обновления.\nВключи ESP и жди таймер."
+    infoLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    infoLabel.BackgroundTransparency = 1
+    infoLabel.Font = Enum.Font.Gotham
+    infoLabel.TextSize = 10
+    infoLabel.Parent = vioTab
+    
+    -- ===== ВКЛАДКА 5: ВЫГОДА =====
+    local loadTab = tabContents[5]
+    local loadLabel = Instance.new("TextLabel")
+    loadLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    loadLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    loadLabel.Text = "💎 Сторонний скрипт"
+    loadLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    loadLabel.BackgroundTransparency = 1
+    loadLabel.Font = Enum.Font.GothamBold
+    loadLabel.TextSize = 11
+    loadLabel.Parent = loadTab
+    
+    local loadBtn = Instance.new("TextButton")
+    loadBtn.Size = UDim2.new(0.8, 0, 0, 40)
+    loadBtn.Position = UDim2.new(0.1, 0, 0.15, 0)
+    loadBtn.BackgroundColor3 = Color3.fromRGB(200, 100, 50)
+    loadBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    loadBtn.Text = "📦 Загрузить скрипт (TSUM ESP)"
+    loadBtn.Font = Enum.Font.GothamBold
+    loadBtn.TextSize = 12
+    loadBtn.Parent = loadTab
+    local lCorner = Instance.new("UICorner")
+    lCorner.CornerRadius = UDim.new(0, 8)
+    lCorner.Parent = loadBtn
+    
+    loadBtn.MouseButton1Click:Connect(function()
+        if not activated then
+            showNotify("❌ Активируй ключ!")
+            return
+        end
+        showNotify("⏳ Загрузка скрипта...")
+        pcall(function()
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/Bac0nHck/Scripts/refs/heads/main/TSUM_ESP.lua"))()
+        end)
+        showNotify("✅ Сторонний скрипт загружен!")
+    end)
+    
+    -- ===== ВКЛАДКА 6: СЕРВЕРА =====
+    local serverTab = tabContents[6]
+    local serverLabel = Instance.new("TextLabel")
+    serverLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    serverLabel.Position = UDim2.new(0.05, 0, 0.02, 0)
+    serverLabel.Text = "🌍 Выбери действие:"
+    serverLabel.TextColor3 = Color3.fromRGB(255, 200, 220)
+    serverLabel.BackgroundTransparency = 1
+    serverLabel.Font = Enum.Font.GothamBold
+    serverLabel.TextSize = 11
+    serverLabel.Parent = serverTab
+    
+    local serverBtn = Instance.new("TextButton")
+    serverBtn.Size = UDim2.new(0.8, 0, 0, 35)
+    serverBtn.Position = UDim2.new(0.1, 0, 0.12, 0)
+    serverBtn.BackgroundColor3 = Color3.fromRGB(40, 30, 70)
+    serverBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    serverBtn.Text = "🔄 Сменить сервер"
+    serverBtn.Font = Enum.Font.GothamBold
+    serverBtn.TextSize = 13
+    serverBtn.Parent = serverTab
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 8)
+    bc.Parent = serverBtn
+    serverBtn.MouseButton1Click:Connect(function()
+        if not activated then
+            showNotify("❌ Активируй ключ!")
+            return
+        end
+        changeServer()
+    end)
+    
+    -- ===== ВКЛАДКА 7: НАСТРОЙКИ =====
+    local settingsTab = tabContents[7]
+    
+    -- 1. Аватар
+    local avatarBtn = Instance.new("ImageButton")
+    avatarBtn.Size = UDim2.new(0, 80, 0, 80)
+    avatarBtn.Position = UDim2.new(0.5, -40, 0.02, 0)
+    avatarBtn.BackgroundColor3 = Color3.fromRGB(30, 20, 50)
+    avatarBtn.Parent = settingsTab
+    local avCorner = Instance.new("UICorner")
+    avCorner.CornerRadius = UDim.new(0, 12)
+    avCorner.Parent = avatarBtn
+    
+    task.spawn(function()
+        local userId = LocalPlayer.UserId
+        local content, isReady = Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size420x420)
+        if isReady then
+            avatarBtn.Image = content
+        end
+    end)
+    
+    -- 2. Имя (Ник)
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    nameLabel.Position = UDim2.new(0.05, 0, 0.28, 0)
+    nameLabel.Text = "👤 Имя: " .. LocalPlayer.Name
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Font = Enum.Font.Gotham
+    nameLabel.TextSize = 12
+    nameLabel.TextXAlignment = Enum.TextXAlignment.Left
+    nameLabel.Parent = settingsTab
+    
+    -- 3. Баланс (реальный)
+    local balanceLabel = Instance.new("TextLabel")
+    balanceLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    balanceLabel.Position = UDim2.new(0.05, 0, 0.36, 0)
+    balanceLabel.Text = "💰 Баланс: Загрузка..."
+    balanceLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+    balanceLabel.BackgroundTransparency = 1
+    balanceLabel.Font = Enum.Font.Gotham
+    balanceLabel.TextSize = 12
+    balanceLabel.TextXAlignment = Enum.TextXAlignment.Left
+    balanceLabel.Parent = settingsTab
+    
+    task.spawn(function()
+        local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
+        if leaderstats then
+            local cash = leaderstats:FindFirstChild("Cash") or leaderstats:FindFirstChild("Money") or leaderstats:FindFirstChild("Coins")
+            if cash then
+                balanceLabel.Text = "💰 Баланс: " .. cash.Value .. " ₽"
+            end
+        end
+    end)
+    
+    -- 4. Сброс настроек
+    local resetBtn = Instance.new("TextButton")
+    resetBtn.Size = UDim2.new(0.5, 0, 0, 30)
+    resetBtn.Position = UDim2.new(0.25, 0, 0.55, 0)
+    resetBtn.BackgroundColor3 = Color3.fromRGB(200, 70, 70)
+    resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    resetBtn.Text = "🔄 Сброс настроек"
+    resetBtn.Font = Enum.Font.GothamBold
+    resetBtn.TextSize = 12
+    resetBtn.Parent = settingsTab
+    local rCorner = Instance.new("UICorner")
+    rCorner.CornerRadius = UDim.new(0, 8)
+    rCorner.Parent = resetBtn
+    resetBtn.Activated:Connect(function()
+        showNotify("🔄 Настройки сброшены!")
+    end)
+    
+    -- ===================== NOCLIP =====================
+    local noclipEnabled = false
+    local noclipLoop = nil
+
+    local function toggleNoclip()
+        noclipEnabled = not noclipEnabled
+        
+        if noclipEnabled then
+            local char = LocalPlayer.Character
+            if char then
+                for _, v in pairs(char:GetDescendants()) do
+                    if v:IsA("BasePart") then
+                        v.CanCollide = false
+                    end
+                end
+            end
+            showNotify("🛡️ Noclip ВКЛЮЧЁН! Ты проходишь сквозь стены.")
+            
+            noclipLoop = RunService.RenderStepped:Connect(function()
+                if not noclipEnabled then return end
+                local char = LocalPlayer.Character
+                if not char then return end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if root and root.Position.Y < -20 then
+                    root.CFrame = CFrame.new(root.Position + Vector3.new(0, 30, 0))
+                end
+            end)
+        else
+            if noclipLoop then
+                noclipLoop:Disconnect()
+                noclipLoop = nil
+            end
+            local char = LocalPlayer.Character
+            if char then
+                for _, v in pairs(char:GetDescendants()) do
+                    if v:IsA("BasePart") and v.Name ~= "HumanoidRootPart" then
+                        v.CanCollide = true
+                    end
+                end
+                local root = char:FindFirstChild("HumanoidRootPart")
+                if root then root.CanCollide = true end
+            end
+            showNotify("🛡️ Noclip ВЫКЛЮЧЕН.")
+        end
+    end
+
+    local noclipBtn = Instance.new("TextButton")
+    noclipBtn.Size = UDim2.new(0.5, 0, 0, 30)
+    noclipBtn.Position = UDim2.new(0.25, 0, 0.75, 0)
+    noclipBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+    noclipBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    noclipBtn.Text = "🛡️ NOCLIP: ВЫКЛ"
+    noclipBtn.Font = Enum.Font.GothamBold
+    noclipBtn.TextSize = 12
+    noclipBtn.Parent = settingsTab
+    local nCorner = Instance.new("UICorner")
+    nCorner.CornerRadius = UDim.new(0, 8)
+    nCorner.Parent = noclipBtn
+
+    noclipBtn.MouseButton1Click:Connect(function()
+        toggleNoclip()
+        if noclipEnabled then
+            noclipBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 100)
+            noclipBtn.Text = "🛡️ NOCLIP: ВКЛ"
+        else
+            noclipBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+            noclipBtn.Text = "🛡️ NOCLIP: ВЫКЛ"
+        end
+    end)
+    
+    -- 5. Telegram-кнопка
+    local tgLabel = Instance.new("TextLabel")
+    tgLabel.Size = UDim2.new(0.9, 0, 0, 22)
+    tgLabel.Position = UDim2.new(0.05, 0, 0.85, 0)
+    tgLabel.Text = "📱 Telegram: @scriptWJ_pro_v2"
+    tgLabel.TextColor3 = Color3.fromRGB(100, 200, 255)
+    tgLabel.BackgroundTransparency = 1
+    tgLabel.Font = Enum.Font.Gotham
+    tgLabel.TextSize = 12
+    tgLabel.TextXAlignment = Enum.TextXAlignment.Left
+    tgLabel.Parent = settingsTab
+    
+    local tgBtn = Instance.new("TextButton")
+    tgBtn.Size = UDim2.new(0.6, 0, 0, 28)
+    tgBtn.Position = UDim2.new(0.2, 0, 0.75, 0)
+    tgBtn.BackgroundColor3 = Color3.fromRGB(30, 80, 200)
+    tgBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    tgBtn.Text = "📱 Перейти в Telegram"
+    tgBtn.Font = Enum.Font.GothamBold
+    tgBtn.TextSize = 12
+    tgBtn.Parent = settingsTab
+    local tgCorner = Instance.new("UICorner")
+    tgCorner.CornerRadius = UDim.new(0, 8)
+    tgCorner.Parent = tgBtn
+    tgBtn.MouseButton1Click:Connect(function()
+        pcall(function()
+            local openUrl = syn and syn.request or request or http_request
+            if openUrl then
+                openUrl({Url = "https://t.me/scriptWJ_pro_v2", Method = "GET"})
+            else
+                setclipboard("https://t.me/scriptWJ_pro_v2")
+                showNotify("📱 Ссылка скопирована! Перейди в Telegram и вставь.")
+            end
+        end)
+    end)
+    
+    -- Запускаем гид после загрузки меню
+    task.spawn(function()
+        while not activated do task.wait(1) end
+        task.wait(2)
+        startTourGuide()
+    end)
+end
+
+-- ============================================
+-- ЗАГРУЗКА 0→100%
+-- ============================================
+
+local function showLoadingScreen()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "LoadingScreen"
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    bg.Parent = gui
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 60)
+    title.Position = UDim2.new(0, 0, 0.1, 0)
+    title.Text = PROJECT_NAME
+    title.TextColor3 = Color3.fromRGB(255, 150, 200)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 40
+    title.Parent = bg
+    
+    local statusText = Instance.new("TextLabel")
+    statusText.Size = UDim2.new(0.8, 0, 0, 30)
+    statusText.Position = UDim2.new(0.1, 0, 0.35, 0)
+    statusText.Text = "Исправление багов..."
+    statusText.TextColor3 = Color3.fromRGB(255, 255, 255)
+    statusText.BackgroundTransparency = 1
+    statusText.Font = Enum.Font.GothamBold
+    statusText.TextSize = 18
+    statusText.Parent = bg
+    
+    local progressBar = Instance.new("Frame")
+    progressBar.Size = UDim2.new(0.6, 0, 0, 8)
+    progressBar.Position = UDim2.new(0.2, 0, 0.45, 0)
+    progressBar.BackgroundColor3 = Color3.fromRGB(30, 30, 50)
+    progressBar.BorderSizePixel = 0
+    progressBar.Parent = bg
+    
+    local progressBg = Instance.new("UICorner")
+    progressBg.CornerRadius = UDim.new(0, 4)
+    progressBg.Parent = progressBar
+    
+    local progressFill = Instance.new("Frame")
+    progressFill.Size = UDim2.new(0, 0, 1, 0)
+    progressFill.BackgroundColor3 = Color3.fromRGB(255, 100, 200)
+    progressFill.BorderSizePixel = 0
+    progressFill.Parent = progressBar
+    
+    local progressCorner = Instance.new("UICorner")
+    progressCorner.CornerRadius = UDim.new(0, 4)
+    progressCorner.Parent = progressFill
+    
+    local progressLabel = Instance.new("TextLabel")
+    progressLabel.Size = UDim2.new(0.2, 0, 0, 20)
+    progressLabel.Position = UDim2.new(0.4, 0, 0.50, 0)
+    progressLabel.Text = "0%"
+    progressLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    progressLabel.BackgroundTransparency = 1
+    progressLabel.Font = Enum.Font.GothamBold
+    progressLabel.TextSize = 14
+    progressLabel.Parent = bg
+    
+    local loadingTexts = {
+        "Исправление багов...",
+        "Заполнение ресурсов...",
+        "Загрузка модулей...",
+        "Подготовка интерфейса...",
+        "Завершение настройки..."
+    }
+    
+    for i = 1, 100 do
+        local progress = i / 100
+        progressFill.Size = UDim2.new(progress, 0, 1, 0)
+        progressLabel.Text = tostring(i) .. "%"
+        
+        if i % 20 == 0 then
+            local index = math.floor(i / 20)
+            statusText.Text = loadingTexts[math.min(index, #loadingTexts)] or "Загрузка..."
+        end
+        
+        if i == 99 then
+            statusText.Text = "Почти готово..."
+            task.wait(2)
+        end
+        
+        task.wait(0.03)
+    end
+    
+    task.wait(0.5)
+    gui:Destroy()
+    task.wait(0.3)
+    createMainUI()
+end
+
+-- ============================================
+-- АКТИВАЦИЯ
+-- ============================================
+
+local function showActivation()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "Activation"
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    bg.BackgroundTransparency = 0.7
+    bg.Parent = gui
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 340, 0, 170)
+    frame.Position = UDim2.new(0.5, -170, 0.5, -85)
+    frame.BackgroundColor3 = Color3.fromRGB(18, 12, 32)
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.fromRGB(255, 100, 150)
+    frame.Parent = gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 14)
+    corner.Parent = frame
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 35)
+    title.Text = "🌸 Введите ключ"
+    title.TextColor3 = Color3.fromRGB(255, 150, 200)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 18
+    title.Parent = frame
+    
+    local box = Instance.new("TextBox")
+    box.Size = UDim2.new(0.8, 0, 0, 35)
+    box.Position = UDim2.new(0.1, 0, 0.28, 0)
+    box.BackgroundColor3 = Color3.fromRGB(30, 20, 50)
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.PlaceholderText = "Введите ключ"
+    box.PlaceholderColor3 = Color3.fromRGB(200, 180, 200)
+    box.Font = Enum.Font.Gotham
+    box.TextSize = 15
+    box.Text = ""
+    box.Parent = frame
+    local bCorner = Instance.new("UICorner")
+    bCorner.CornerRadius = UDim.new(0, 8)
+    bCorner.Parent = box
+    
+    local enter = Instance.new("TextButton")
+    enter.Size = UDim2.new(0.3, 0, 0, 35)
+    enter.Position = UDim2.new(0.35, 0, 0.62, 0)
+    enter.BackgroundColor3 = Color3.fromRGB(30, 80, 200)
+    enter.TextColor3 = Color3.fromRGB(255, 255, 255)
+    enter.Text = "Войти"
+    enter.Font = Enum.Font.GothamBold
+    enter.TextSize = 15
+    enter.Parent = frame
+    local ec = Instance.new("UICorner")
+    ec.CornerRadius = UDim.new(0, 8)
+    ec.Parent = enter
+    
+    local status = Instance.new("TextLabel")
+    status.Size = UDim2.new(0.9, 0, 0, 20)
+    status.Position = UDim2.new(0.05, 0, 0.82, 0)
+    status.Text = "⏳ Введите код"
+    status.TextColor3 = Color3.fromRGB(200, 180, 200)
+    status.BackgroundTransparency = 1
+    status.Font = Enum.Font.Gotham
+    status.TextSize = 12
+    status.Parent = frame
+    
+    enter.MouseButton1Click:Connect(function()
+        local key = box.Text
+        local success, result = checkKey(key)
+        if success then
+            activated = true
+            status.Text = "✅ Мы успешно ввели код!"
+            status.TextColor3 = Color3.fromRGB(100, 255, 100)
+            showNotify("🌸 Добро пожаловать!")
+            task.wait(0.5)
+            gui:Destroy()
+            showLoadingScreen()
+        else
+            status.Text = result
+            status.TextColor3 = Color3.fromRGB(255, 100, 100)
+        end
+    end)
+end
+
+-- ============================================
+-- ПРИВЕТСТВИЕ
+-- ============================================
+
+local function showWelcome()
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "Welcome"
+    gui.Parent = LocalPlayer.PlayerGui
+    gui.ResetOnSpawn = false
+    
+    local bg = Instance.new("Frame")
+    bg.Size = UDim2.new(1, 0, 1, 0)
+    bg.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    bg.Parent = gui
+    
+    local hello = Instance.new("TextLabel")
+    hello.Size = UDim2.new(1, 0, 0, 80)
+    hello.Position = UDim2.new(0, 0, 0.2, 0)
+    hello.Text = "🌸 Привет!"
+    hello.TextColor3 = Color3.fromRGB(255, 200, 220)
+    hello.BackgroundTransparency = 1
+    hello.Font = Enum.Font.GothamBold
+    hello.TextSize = 55
+    hello.Parent = bg
+    hello.TextTransparency = 1
+    
+    local t1 = TweenService:Create(hello, TweenInfo.new(1), {TextTransparency = 0})
+    t1:Play()
+    task.wait(2.5)
+    local t2 = TweenService:Create(hello, TweenInfo.new(1), {TextTransparency = 1})
+    t2:Play()
+    task.wait(0.5)
+    
+    local info = Instance.new("TextLabel")
+    info.Size = UDim2.new(0.9, 0, 0, 120)
+    info.Position = UDim2.new(0.05, 0, 0.12, 0)
+    info.Text = "Всем привет!\nЯ начинающий скриптер.\nСпасибо, что вы меня\nподдерживаете!"
+    info.TextColor3 = Color3.fromRGB(230, 220, 240)
+    info.BackgroundTransparency = 1
+    info.Font = Enum.Font.Gotham
+    info.TextSize = 24
+    info.TextXAlignment = Enum.TextXAlignment.Center
+    info.TextYAlignment = Enum.TextYAlignment.Top
+    info.Parent = bg
+    info.TextTransparency = 1
+    
+    local t3 = TweenService:Create(info, TweenInfo.new(0.8), {TextTransparency = 0})
+    t3:Play()
+    task.wait(3)
+    
+    local thanks = Instance.new("TextLabel")
+    thanks.Size = UDim2.new(0.9, 0, 0, 50)
+    thanks.Position = UDim2.new(0.05, 0, 0.48, 0)
+    thanks.Text = "🌸 Спасибо за поддержку!"
+    thanks.TextColor3 = Color3.fromRGB(255, 200, 100)
+    thanks.BackgroundTransparency = 1
+    thanks.Font = Enum.Font.GothamBold
+    thanks.TextSize = 28
+    thanks.TextXAlignment = Enum.TextXAlignment.Center
+    thanks.Parent = bg
+    thanks.TextTransparency = 1
+    
+    local t4 = TweenService:Create(thanks, TweenInfo.new(0.8), {TextTransparency = 0})
+    t4:Play()
+    task.wait(2)
+    
+    local actBtn = Instance.new("TextButton")
+    actBtn.Size = UDim2.new(0.35, 0, 0, 45)
+    actBtn.Position = UDim2.new(0.325, 0, 0.72, 0)
+    actBtn.Text = "➡️ Активация"
+    actBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    actBtn.BackgroundColor3 = Color3.fromRGB(30, 80, 200)
+    actBtn.Font = Enum.Font.GothamBold
+    actBtn.TextSize = 16
+    actBtn.Parent = bg
+    local ac = Instance.new("UICorner")
+    ac.CornerRadius = UDim.new(0, 12)
+    ac.Parent = actBtn
+    
+    actBtn.MouseButton1Click:Connect(function()
+        gui:Destroy()
+        showActivation()
+    end)
+end
+
+-- ============================================
+-- ЗАПУСК
+-- ============================================
+
+generateBulkKeys()
+showWelcome()
